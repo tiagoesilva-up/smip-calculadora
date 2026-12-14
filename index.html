@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculadora de risco - SMIP</title>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
+  h1{font-size:1.4rem} .sub{color:#555;margin-top:-.4rem}
+  .warn{background:#fff4e5;border:1px solid #f0c890;border-radius:8px;padding:.8rem 1rem;font-size:.9rem;margin:1rem 0}
+  .outcome{background:#eef4fb;border:1px solid #bcd4ef;border-radius:8px;padding:.7rem 1rem;font-size:.9rem;margin:1rem 0}
+  label{display:block;margin:.8rem 0 .2rem;font-weight:600}
+  .hint{font-weight:400;color:#777;font-size:.82rem}
+  input[type=number],select{width:100%;padding:.5rem;border:1px solid #ccc;border-radius:6px;font-size:1rem}
+  .row{display:flex;gap:1rem} .row>div{flex:1}
+  button{margin-top:1.2rem;padding:.7rem 1.2rem;background:#0072B2;color:#fff;border:0;border-radius:6px;font-size:1rem;cursor:pointer}
+  #out{margin-top:1.5rem;padding:1.2rem;border-radius:8px;text-align:center;display:none}
+  #prob{font-size:2.4rem;font-weight:700} #band{font-size:1.1rem;margin-top:.3rem}
+  #ci{font-size:.95rem;color:#444;margin-top:.3rem}
+  footer{margin-top:2rem;font-size:.8rem;color:#666;border-top:1px solid #eee;padding-top:1rem}
+</style>
+</head>
+<body>
+<h1>Calculadora de risco de mortalidade na UCI</h1>
+<p class="sub">SMIP / ULSEDV, Santa Maria da Feira. Estimativa a partir de dados de admissão.</p>
+
+<div class="outcome"><b>Resultado estimado:</b> probabilidade de <b>óbito durante a estadia na UCI</b> (mortalidade na unidade, em qualquer momento até à alta da unidade). Não é mortalidade hospitalar, nem às 24 horas, nem aos 28 dias. Mortalidade global da coorte: 12,4 %.</div>
+
+<div class="warn"><b>Aviso.</b> Ferramenta exploratória, derivada de dados retrospetivos de um único centro (1826 estadias, 227 óbitos). Não validada externamente. <b>Não substitui o juízo clínico nem se destina a decisão clínica.</b></div>
+
+<label>Idade (anos) <span class="hint">(18 a 110)</span></label>
+<input type="number" id="age" min="18" max="110" value="65">
+<div class="row">
+  <div><label>Sexo</label><select id="sex"><option value="0">Feminino</option><option value="1">Masculino</option></select></div>
+  <div><label>Tipo de admissão</label><select id="surg"><option value="0">Médica</option><option value="1">Cirúrgica</option></select></div>
+</div>
+<div class="row">
+  <div><label>APACHE II <span class="hint">(0 a 71)</span></label><input type="number" id="apache" min="0" max="71" value="15"></div>
+  <div><label>SOFA na admissão <span class="hint">(0 a 24)</span></label><input type="number" id="sofa" min="0" max="24" value="5"></div>
+</div>
+<button onclick="calc()">Calcular risco</button>
+
+<div id="out">
+  <div id="prob">--</div>
+  <div id="ci"></div>
+  <div id="band"></div>
+  <div style="font-size:.85rem;color:#555;margin-top:.6rem">Probabilidade de óbito durante a estadia na UCI</div>
+</div>
+
+<footer>
+Modelo: regressão logística (idade, sexo, tipo de admissão, APACHE II, SOFA).
+Resultado: óbito na unidade. Discriminação validada por reamostragem: AUROC 0,84.
+Período 2023-2025. O intervalo de 95% reflete a incerteza de estimação do modelo.
+Código: <a href="https://github.com/tiagojct/smip-analise">github.com/tiagojct/smip-analise</a>. Os coeficientes estão embebidos nesta página; funciona sem ligação à rede.
+</footer>
+
+<script>
+// Coeficientes (B) e matriz de variância-covariância (V) exportados por
+// R/10_risk_calculator.R. A ordem dos elementos de X tem de coincidir com a
+// ordem das linhas e colunas de V.
+const B = {b0:-6.2303545203, age:0.0155479674, sexM:0.2654009988, surg:-0.0316347657, apache:0.1000564011, sofa:0.1962901790};
+const V = [[0.238005247706,-0.0024243371896,-0.0221084449439,-0.00727422225909,-0.00119683526901,-0.00307297493373],[-0.0024243371896,3.82033805202e-05,3.7971903846e-05,-9.42817821402e-05,-1.53996925308e-05,1.39201757618e-05],[-0.0221084449439,3.7971903846e-05,0.029500084325,0.00238380045375,7.78090199139e-06,-0.000149847962941],[-0.00727422225909,-9.42817821402e-05,0.00238380045375,0.0314311426103,0.000178529172169,-9.90820051743e-05],[-0.00119683526901,-1.53996925308e-05,7.78090199139e-06,0.000178529172169,0.00017191210451,-0.000160195369367],[-0.00307297493373,1.39201757618e-05,-0.000149847962941,-9.90820051743e-05,-0.000160195369367,0.000701850392934]];
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, isFinite(x) ? x : lo));
+function calc(){
+  const age=clamp(+document.getElementById("age").value,18,110);
+  const sex=+document.getElementById("sex").value;
+  const surg=+document.getElementById("surg").value;
+  const apache=clamp(+document.getElementById("apache").value,0,71);
+  const sofa=clamp(+document.getElementById("sofa").value,0,24);
+  const X=[1,age,sex,surg,apache,sofa];
+  // preditor linear e probabilidade estimada
+  const lp=B.b0 + B.age*age + B.sexM*sex + B.surg*surg + B.apache*apache + B.sofa*sofa;
+  const p=1/(1+Math.exp(-lp));
+  // variância do preditor linear: X V X-transposta -> IC 95% na escala do logit
+  let varlp=0;
+  for(let i=0;i<6;i++){for(let j=0;j<6;j++){varlp+=X[i]*V[i][j]*X[j];}}
+  const se=Math.sqrt(varlp);
+  const lo=1/(1+Math.exp(-(lp-1.96*se))), hi=1/(1+Math.exp(-(lp+1.96*se)));
+  const out=document.getElementById("out");
+  // Percentagens apresentadas com vírgula decimal (convenção portuguesa).
+  const pc = x => (x*100).toFixed(1).replace(".", ",") + " %";
+  document.getElementById("prob").textContent=pc(p);
+  document.getElementById("ci").textContent="IC 95%: "+pc(lo)+" a "+pc(hi);
+  let band,col;
+  if(p<0.10){band="Risco baixo";col="#e3f4e7"}
+  else if(p<0.30){band="Risco moderado";col="#fff4e5"}
+  else{band="Risco elevado";col="#fde8e8"}
+  document.getElementById("band").textContent=band;
+  out.style.background=col; out.style.display="block";
+}
+</script>
+</body>
+</html>
+
